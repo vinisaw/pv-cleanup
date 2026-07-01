@@ -1,0 +1,47 @@
+---
+- name: Coletar PVs ao vivo (cluster)
+  ansible.builtin.import_tasks: collect_exports_pvs.yml
+  when: pv_cleanup_inventory_mode == 'cluster'
+
+- name: Validar PVs no cluster
+  ansible.builtin.assert:
+    that:
+      - pv_cleanup_items | length > 0
+    fail_msg: >-
+      Nenhum PV NFS
+      {% if pv_path_filter | default('') | length > 0 %}
+      com path contendo '{{ pv_path_filter }}'
+      {% endif %}
+      encontrado
+      {% if target_namespace | default('') | length > 0 %}
+      no namespace '{{ target_namespace }}'.
+      {% else %}
+      no cluster.
+      {% endif %}
+      Use --tags discover ou -e inventory_source=file para inventário YAML.
+  when: pv_cleanup_inventory_mode == 'cluster'
+
+- name: Carregar inventário YAML (planilha)
+  ansible.builtin.import_tasks: load_from_file.yml
+  when: pv_cleanup_inventory_mode == 'file'
+
+- name: Resumo — PVs selecionados
+  ansible.builtin.debug:
+    msg: >-
+      Fonte: {{ pv_cleanup_inventory_mode }}
+      {% if pv_cleanup_inventory_mode == 'file' %}
+      ({{ pv_cleanup_data_file }})
+      {% endif %}
+      — filtro path *{{ pv_path_filter | default('(vazio)', true) }}* —
+      {{ pv_cleanup_items | length }} PV(s)
+      {% if target_namespace | default('') | length > 0 %}
+      no namespace {{ target_namespace }}.
+      {% else %}
+      no escopo.
+      {% endif %}
+      {% for item in pv_cleanup_items[:load_summary_max_items | default(10) | int] %}
+      - {{ item.namespace }}/{{ item.pvc }} → {{ item.name }} ({{ item.path }})
+      {% endfor %}
+      {% if pv_cleanup_items | length > (load_summary_max_items | default(10) | int) %}
+      … e mais {{ pv_cleanup_items | length - (load_summary_max_items | default(10) | int) }} PV(s).
+      {% endif %}

@@ -1,0 +1,65 @@
+================================================================================
+PV Cleanup — registro de execução de lote
+================================================================================
+Executado em:     {{ pv_cleanup_batch_run_at }}
+Status:           concluído
+
+Critério do lote:
+{% if batch_number | default(0) | int > 0 and batch_size | default(0) | int > 0 %}
+  batch_number:     {{ batch_number }}
+  batch_size:       {{ batch_size }}
+  página:           {{ batch_number }} de {{ pv_cleanup_batch_total_pages }}
+{% else %}
+  batch_number:     (não informado)
+  batch_size:       (não informado)
+{% endif %}
+{% if target_batch | default('') | string | trim | length > 0 %}
+  target_batch:     {{ target_batch }}
+{% else %}
+  target_batch:     (não informado)
+{% endif %}
+{% if target_namespaces | default([]) | length > 0 %}
+  target_namespaces: {{ target_namespaces | join(', ') if target_namespaces is string else target_namespaces | join(', ') }}
+{% else %}
+  target_namespaces: (não informado)
+{% endif %}
+
+Filtros:
+  inventário:       {{ pv_cleanup_data_file | default(inventory_data_file | default('data/pvs-dev.yaml')) }}
+  pv_path_filter:   {{ pv_path_filter if pv_path_filter | default('') | length > 0 else '(vazio)' }}
+  server_filter:    {{ server_filter | default([]) | join(', ') if server_filter | default([]) | length > 0 else '(todos)' }}
+
+Resumo:
+  Namespaces executados nesta run: {{ pv_cleanup_batch_executed_count }}
+  PVs processados:                 {{ pv_cleanup_items | length }}
+  Total no escopo (após filtros):  {{ pv_cleanup_batch_total_in_scope }}
+
+Namespaces executados ({{ pv_cleanup_batch_executed_count }}):
+{% for ns in pv_cleanup_batch_namespaces %}
+  - {{ ns }} ({{ pv_cleanup_items | selectattr('namespace', 'equalto', ns) | list | length }} PV(s))
+{% endfor %}
+
+Backups em: {{ pv_cleanup_backup_root }}/
+
+Arquivos de controle:
+  {{ pv_cleanup_batch_log_root }}/last-run.txt
+  {{ pv_cleanup_batch_log_root }}/history.log
+
+--------------------------------------------------------------------------------
+Próxima execução sugerida:
+{% if pv_cleanup_batch_has_next_page | default(false) %}
+ansible-playbook playbook.yml --tags batch \
+  -e batch_number={{ pv_cleanup_batch_next_number }} \
+  -e batch_size={{ batch_size }} \
+{% if pv_path_filter | default('') | length > 0 %}
+  -e pv_path_filter={{ pv_path_filter }} \
+{% endif %}
+{% if server_filter | default([]) | length > 0 %}
+  -e server_filter={{ server_filter | first }} \
+{% endif %}
+  -e confirm_batch=true \
+  -e confirm_delete=true
+{% else %}
+  (não há próxima página para batch_number/batch_size — revise history.log ou rode check-batch)
+{% endif %}
+================================================================================

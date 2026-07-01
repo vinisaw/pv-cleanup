@@ -1,0 +1,24 @@
+---
+- name: "Lote — iniciar {{ batch_namespace }}"
+  ansible.builtin.debug:
+    msg: >-
+      === Namespace {{ batch_namespace }} ===
+      {{ pv_cleanup_items | selectattr('namespace', 'equalto', batch_namespace) | list | length }} PV(s).
+
+- name: "Lote — definir namespace alvo {{ batch_namespace }}"
+  ansible.builtin.set_fact:
+    target_namespace: "{{ batch_namespace }}"
+
+- name: "Lote — backup {{ batch_namespace }}"
+  ansible.builtin.include_tasks: backup.yml
+
+- name: "Lote — scale {{ batch_namespace }}"
+  ansible.builtin.include_tasks: scale.yml
+
+- name: "Lote — delete {{ batch_namespace }}"
+  ansible.builtin.include_tasks: delete.yml
+
+- name: Pausa entre namespaces
+  ansible.builtin.pause:
+    seconds: "{{ batch_pause_seconds | default(0) }}"
+  when: batch_pause_seconds | default(0) | int > 0

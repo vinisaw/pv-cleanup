@@ -1,0 +1,17 @@
+---
+- name: Definir modo de inventário e paths
+  ansible.builtin.set_fact:
+    pv_cleanup_scripts_dir: "{{ role_path }}/scripts"
+    pv_cleanup_inventory_mode: >-
+      {{
+        'file'
+        if (inventory_source | default('file') | string | lower) in ['file', 'spreadsheet']
+        else 'cluster'
+      }}
+    pv_cleanup_data_file: >-
+      {{
+        pv_cleanup_workdir ~ '/' ~ (
+          inventory_data_file | default(spreadsheet_file | default('data/pvs-dev.yaml'))
+        ) | regex_replace('^/', '')
+      }}
+    pv_cleanup_backup_root: "{{ pv_cleanup_workdir }}/{{ backup_dir | regex_replace('^/', '') }}"

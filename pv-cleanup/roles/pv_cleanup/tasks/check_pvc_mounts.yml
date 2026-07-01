@@ -1,0 +1,41 @@
+---
+- name: Listar Pods para check de montagem
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: Pod
+    namespace: "{{ target_namespace }}"
+  register: pv_cleanup_check_pods
+
+- name: Identificar Pods montando PVCs (check)
+  ansible.builtin.shell: python3 "{{ pv_cleanup_scripts_dir }}/find_pvc_workloads.py"
+  args:
+    stdin: >-
+      {{
+        {
+          'mode': 'mounting_pods',
+          'pvc_names': pv_cleanup_ns_items | map(attribute='pvc') | list,
+          'pods': pv_cleanup_check_pods.resources | default([]),
+        } | to_json
+      }}
+  register: pv_cleanup_check_mounting_cmd
+  changed_when: false
+
+- name: Check — Pod montando PVC alvo
+  ansible.builtin.debug:
+    msg: >-
+      [check] Pod {{ item.name }} ({{ item.phase }}) monta {{ item.pvc_names | join(', ') }}
+      {% if pvc_in_use_action | default('delete_pods') == 'delete_pods' %}
+      → será removido antes do delete.
+      {% elif pvc_in_use_action | default('delete_pods') == 'skip' %}
+      → PVC será ignorado (skip).
+      {% else %}
+      → delete falhará (fail) enquanto o Pod existir.
+      {% endif %}
+  loop: "{{ (pv_cleanup_check_mounting_cmd.stdout | from_json).pods | default([]) }}"
+  when: (pv_cleanup_check_mounting_cmd.stdout | from_json).pods | default([]) | length > 0
+
+- name: Check — PVCs livres para delete
+  ansible.builtin.debug:
+    msg: >-
+      [check] Nenhum Pod montando os PVCs alvo em {{ target_namespace }}.
+  when: (pv_cleanup_check_mounting_cmd.stdout | from_json).pods | default([]) | length == 0

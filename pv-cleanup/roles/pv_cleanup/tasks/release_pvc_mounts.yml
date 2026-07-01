@@ -1,0 +1,99 @@
+---
+- name: Reset PVCs ignorados no delete
+  ansible.builtin.set_fact:
+    pv_cleanup_skip_delete_pvcs: []
+
+- name: Listar Pods para liberar PVCs
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: Pod
+    namespace: "{{ target_namespace }}"
+  register: pv_cleanup_release_pods
+
+- name: Identificar Pods montando PVCs alvo
+  ansible.builtin.shell: python3 "{{ pv_cleanup_scripts_dir }}/find_pvc_workloads.py"
+  args:
+    stdin: >-
+      {{
+        {
+          'mode': 'mounting_pods',
+          'pvc_names': pv_cleanup_ns_items | map(attribute='pvc') | list,
+          'pods': pv_cleanup_release_pods.resources | default([]),
+        } | to_json
+      }}
+  register: pv_cleanup_mounting_pods_cmd
+  changed_when: false
+
+- name: Registrar Pods montando PVCs alvo
+  ansible.builtin.set_fact:
+    pv_cleanup_mounting_pods: "{{ (pv_cleanup_mounting_pods_cmd.stdout | from_json).pods | default([]) }}"
+
+- name: Nenhum Pod montando PVCs alvo
+  ansible.builtin.debug:
+    msg: >-
+      Namespace {{ target_namespace }}: nenhum Pod montando os PVCs alvo — delete pode prosseguir.
+  when: pv_cleanup_mounting_pods | length == 0
+
+- name: Pods bloqueando PVCs alvo
+  ansible.builtin.debug:
+    msg: >-
+      Pod {{ item.name }} ({{ item.phase }}) monta PVC(s): {{ item.pvc_names | join(', ') }}
+  loop: "{{ pv_cleanup_mounting_pods }}"
+  when: pv_cleanup_mounting_pods | length > 0
+
+- name: Remover Pods que montam PVCs alvo
+  when:
+    - pv_cleanup_mounting_pods | length > 0
+    - pvc_in_use_action | default('delete_pods') == 'delete_pods'
+  block:
+    - name: Delete Pod bloqueador {{ item.name }}
+      kubernetes.core.k8s:
+        state: absent
+        api_version: v1
+        kind: Pod
+        namespace: "{{ target_namespace }}"
+        name: "{{ item.name }}"
+      loop: "{{ pv_cleanup_mounting_pods }}"
+      loop_control:
+        label: "{{ item.name }}"
+
+    - name: Aguardar liberação dos PVCs
+      ansible.builtin.pause:
+        seconds: "{{ release_pvc_pause_seconds | default(15) }}"
+
+- name: Falhar se PVCs ainda estiverem montados (modo fail)
+  ansible.builtin.assert:
+    that:
+      - pv_cleanup_mounting_pods | length == 0
+    fail_msg: >-
+      PVC(s) ainda montados em Pod(s):
+      {% for pod in pv_cleanup_mounting_pods %}
+      - {{ pod.name }} → {{ pod.pvc_names | join(', ') }}
+      {% endfor %}
+      Use pvc_in_use_action=delete_pods para remover Pods automaticamente,
+      ou pvc_in_use_action=skip para pular estes PVCs e continuar o lote.
+  when:
+    - pv_cleanup_mounting_pods | length > 0
+    - pvc_in_use_action | default('delete_pods') == 'fail'
+
+- name: Marcar PVCs para pular no delete (modo skip)
+  ansible.builtin.set_fact:
+    pv_cleanup_skip_delete_pvcs: >-
+      {{
+        pv_cleanup_mounting_pods
+        | map(attribute='pvc_names')
+        | flatten
+        | unique
+        | list
+      }}
+  when:
+    - pv_cleanup_mounting_pods | length > 0
+    - pvc_in_use_action | default('delete_pods') == 'skip'
+
+- name: PVCs que serão ignorados no delete
+  ansible.builtin.debug:
+    msg: >-
+      [skip] PVC(s) não removidos (Pod em uso): {{ pv_cleanup_skip_delete_pvcs | join(', ') }}
+  when:
+    - pvc_in_use_action | default('delete_pods') == 'skip'
+    - pv_cleanup_skip_delete_pvcs | default([]) | length > 0

@@ -1,0 +1,37 @@
+---
+- name: Verificar diretório de backup do namespace
+  ansible.builtin.stat:
+    path: "{{ pv_cleanup_backup_root }}/{{ target_namespace }}"
+  register: pv_cleanup_backup_ns_stat
+
+- name: Verificar manifest de backup
+  ansible.builtin.stat:
+    path: "{{ pv_cleanup_backup_root }}/{{ target_namespace }}/.backup_manifest.yml"
+  register: pv_cleanup_backup_manifest_stat
+  when: pv_cleanup_backup_ns_stat.stat.exists | default(false)
+
+- name: Validar backup recente existe
+  ansible.builtin.assert:
+    that:
+      - pv_cleanup_backup_ns_stat.stat.exists | default(false)
+      - pv_cleanup_backup_manifest_stat.stat.exists | default(false)
+    fail_msg: >-
+      Backup não encontrado em {{ pv_cleanup_backup_root }}/{{ target_namespace }}/.
+      Rode primeiro: ansible-playbook playbook.yml --tags backup -e target_namespace={{ target_namespace }}
+  when: require_recent_backup | default(true) | bool
+
+- name: Validar idade do backup
+  ansible.builtin.assert:
+    that:
+      - backup_age_hours | float <= (backup_max_age_hours | default(24) | float)
+    fail_msg: >-
+      Backup de {{ target_namespace }} está antigo ({{ backup_age_hours | round(1) }}h).
+      Limite: {{ backup_max_age_hours }}h. Refaça o backup antes de apagar.
+  vars:
+    backup_age_hours: >-
+      {{
+        (lookup('pipe', 'date +%s') | int - pv_cleanup_backup_manifest_stat.stat.mtime) / 3600
+      }}
+  when:
+    - require_recent_backup | default(true) | bool
+    - pv_cleanup_backup_manifest_stat.stat.exists | default(false)

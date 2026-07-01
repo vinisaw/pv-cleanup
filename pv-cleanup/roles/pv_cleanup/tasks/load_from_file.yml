@@ -1,0 +1,71 @@
+---
+- name: Carregar YAML de inventário
+  ansible.builtin.include_vars:
+    file: "{{ pv_cleanup_data_file }}"
+
+- name: Base — PVs do inventário
+  ansible.builtin.set_fact:
+    pv_cleanup_items: >-
+      {{
+        pvs
+        | selectattr('name', 'defined')
+        | selectattr('namespace', 'defined')
+        | selectattr('pvc', 'defined')
+        | list
+      }}
+
+- name: Filtrar inventário por path
+  ansible.builtin.set_fact:
+    pv_cleanup_items: >-
+      {{
+        pv_cleanup_items
+        | selectattr('path', 'defined')
+        | selectattr('path', 'search', pv_path_filter)
+        | list
+      }}
+  when: pv_path_filter | default('') | length > 0
+
+- name: Filtrar inventário por namespace
+  ansible.builtin.set_fact:
+    pv_cleanup_items: >-
+      {{
+        pv_cleanup_items
+        | selectattr('namespace', 'equalto', target_namespace)
+        | list
+      }}
+  when: target_namespace | default('') | length > 0
+
+- name: Filtrar inventário por server
+  ansible.builtin.set_fact:
+    pv_cleanup_items: >-
+      {{
+        pv_cleanup_items
+        | selectattr('server', 'defined')
+        | selectattr('server', 'in', server_filter)
+        | list
+      }}
+  when: server_filter | default([]) | length > 0
+
+- name: Filtrar inventário por PVs específicos
+  ansible.builtin.set_fact:
+    pv_cleanup_items: >-
+      {{
+        pv_cleanup_items
+        | selectattr('name', 'in', target_pvs)
+        | list
+      }}
+  when: target_pvs | default([]) | length > 0
+
+- name: Validar inventário carregado
+  ansible.builtin.assert:
+    that:
+      - pv_cleanup_items | length > 0
+    fail_msg: >-
+      Nenhum PV encontrado em {{ pv_cleanup_data_file }}
+      {% if pv_path_filter | default('') | length > 0 %}
+      com path contendo '{{ pv_path_filter }}'.
+      {% endif %}
+      {% if target_namespace | default('') | length > 0 %}
+      no namespace '{{ target_namespace }}'.
+      {% endif %}
+      Rode ./update-spreadsheet.sh ou ajuste os filtros.

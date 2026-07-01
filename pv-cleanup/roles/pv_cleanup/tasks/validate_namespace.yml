@@ -1,0 +1,22 @@
+---
+- name: Validar target_namespace
+  ansible.builtin.assert:
+    that:
+      - target_namespace | default('') | length > 0
+    fail_msg: >-
+      Defina target_namespace (-e target_namespace=agenda-dev) para scale/delete.
+
+- name: PVs do namespace alvo
+  ansible.builtin.set_fact:
+    pv_cleanup_ns_items: >-
+      {{
+        pv_cleanup_items | selectattr('namespace', 'equalto', target_namespace) | list
+      }}
+
+- name: Validar PVs na planilha para o namespace
+  ansible.builtin.assert:
+    that:
+      - pv_cleanup_ns_items | length > 0
+    fail_msg: >-
+      Nenhum PV/PVC encontrado para namespace '{{ target_namespace }}'.
+      Confira com: oc get pvc,pv -n {{ target_namespace }}

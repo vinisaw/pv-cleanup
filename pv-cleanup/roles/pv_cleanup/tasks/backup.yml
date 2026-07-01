@@ -1,0 +1,55 @@
+---
+- name: PVs para backup
+  ansible.builtin.set_fact:
+    pv_cleanup_backup_items: >-
+      {{
+        pv_cleanup_items
+        | selectattr('namespace', 'equalto', target_namespace)
+        | list
+        if (target_namespace | default('') | length > 0)
+        else pv_cleanup_items
+      }}
+
+- name: Ensure backup root exists
+  ansible.builtin.file:
+    path: "{{ pv_cleanup_backup_root }}"
+    state: directory
+    mode: '0755'
+
+- name: Backup PV e PVC
+  ansible.builtin.include_tasks: backup_item.yml
+  loop: "{{ pv_cleanup_backup_items }}"
+  loop_control:
+    loop_var: pv_item
+    label: "{{ pv_item.namespace }}/{{ pv_item.name }}"
+
+- name: Gravar manifest de backup por namespace
+  ansible.builtin.copy:
+    content: "{{ backup_manifest | to_nice_yaml }}"
+    dest: "{{ pv_cleanup_backup_root }}/{{ ns_name }}/.backup_manifest.yml"
+    mode: '0644'
+  loop: "{{ pv_cleanup_backup_items | map(attribute='namespace') | unique | list }}"
+  loop_control:
+    loop_var: ns_name
+  vars:
+    backup_manifest:
+      backed_up_at: "{{ lookup('pipe', 'date -u +%Y-%m-%dT%H:%M:%SZ') }}"
+      namespace: "{{ ns_name }}"
+      pv_count: "{{ pv_cleanup_backup_items | selectattr('namespace', 'equalto', ns_name) | list | length }}"
+      pvs: >-
+        {{
+          pv_cleanup_backup_items
+          | selectattr('namespace', 'equalto', ns_name)
+          | map(attribute='name')
+          | list
+        }}
+
+- name: Resumo backup
+  ansible.builtin.debug:
+    msg: >-
+      Backup concluído em {{ pv_cleanup_backup_root }}/.
+      {% if target_namespace | default('') | length > 0 %}
+      Namespace: {{ target_namespace }} (manifest: .backup_manifest.yml).
+      {% else %}
+      {{ pv_cleanup_backup_items | map(attribute='namespace') | unique | list | length }} namespace(s).
+      {% endif %}

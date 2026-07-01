@@ -1,0 +1,43 @@
+---
+- name: "Backup: diretório {{ pv_item.namespace }}"
+  ansible.builtin.file:
+    path: "{{ pv_cleanup_backup_root }}/{{ pv_item.namespace }}"
+    state: directory
+    mode: '0755'
+
+- name: "Backup: PV {{ pv_item.name }}"
+  kubernetes.core.k8s_info:
+    kind: PersistentVolume
+    name: "{{ pv_item.name }}"
+  register: pv_backup_info
+
+- name: "Backup: gravar PV {{ pv_item.name }}"
+  ansible.builtin.copy:
+    content: "{{ pv_backup_info.resources[0] | to_nice_yaml }}"
+    dest: "{{ pv_cleanup_backup_root }}/{{ pv_item.namespace }}/pv_{{ pv_item.name }}.yml"
+    mode: '0644'
+  when: pv_backup_info.resources | length > 0
+
+- name: "Backup: PV {{ pv_item.name }} não encontrado"
+  ansible.builtin.debug:
+    msg: "AVISO: PV {{ pv_item.name }} não existe no cluster — backup ignorado."
+  when: pv_backup_info.resources | length == 0
+
+- name: "Backup: PVC {{ pv_item.pvc }}"
+  kubernetes.core.k8s_info:
+    kind: PersistentVolumeClaim
+    namespace: "{{ pv_item.namespace }}"
+    name: "{{ pv_item.pvc }}"
+  register: pvc_backup_info
+
+- name: "Backup: gravar PVC {{ pv_item.pvc }}"
+  ansible.builtin.copy:
+    content: "{{ pvc_backup_info.resources[0] | to_nice_yaml }}"
+    dest: "{{ pv_cleanup_backup_root }}/{{ pv_item.namespace }}/pvc_{{ pv_item.pvc }}.yml"
+    mode: '0644'
+  when: pvc_backup_info.resources | length > 0
+
+- name: "Backup: PVC {{ pv_item.pvc }} não encontrado"
+  ansible.builtin.debug:
+    msg: "AVISO: PVC {{ pv_item.pvc }} não existe em {{ pv_item.namespace }} — backup ignorado."
+  when: pvc_backup_info.resources | length == 0

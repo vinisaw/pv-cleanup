@@ -1,0 +1,88 @@
+---
+- name: Exigir inventário YAML
+  ansible.builtin.assert:
+    that:
+      - pv_cleanup_inventory_mode == 'file'
+    fail_msg: >-
+      check-batch exige inventário YAML. Configure inventory_source: file em pv-cleanup.yml
+      e rode ./update-spreadsheet.sh.
+
+- name: Visão geral do inventário
+  ansible.builtin.debug:
+    msg: >-
+      [check-batch] {{ pv_cleanup_data_file }} —
+      {{ pv_cleanup_batch_overview.total_pvs }} PV(s),
+      {{ pv_cleanup_batch_overview.total_namespaces }} namespace(s).
+      {% if pv_cleanup_batch_overview.has_lote_column %}
+      Coluna LOTE detectada — use -e target_batch=<valor>.
+      {% else %}
+      Use target_namespaces ou batch_number/batch_size.
+      {% endif %}
+  vars:
+    pv_cleanup_batch_overview: >-
+      {{ pv_cleanup_items | pv_cleanup_batch_overview(batch_size | default(10)) }}
+
+- name: Lotes por coluna LOTE
+  ansible.builtin.debug:
+    msg: >-
+      [check-batch] LOTE {{ item.lote }} — {{ item.namespace_count }} namespace(s):
+      {{ item.namespaces | join(', ') }}
+  loop: "{{ pv_cleanup_batch_overview.lots }}"
+  when: pv_cleanup_batch_overview.has_lote_column
+  vars:
+    pv_cleanup_batch_overview: >-
+      {{ pv_cleanup_items | pv_cleanup_batch_overview(batch_size | default(10)) }}
+
+- name: Páginas automáticas (batch_size={{ batch_size | default(10) }})
+  ansible.builtin.debug:
+    msg: >-
+      [check-batch] Página {{ item.batch_number }} ({{ item.count }} NS):
+      {{ item.namespaces | join(', ') }}
+  loop: "{{ pv_cleanup_batch_overview.pages }}"
+  vars:
+    pv_cleanup_batch_overview: >-
+      {{ pv_cleanup_items | pv_cleanup_batch_overview(batch_size | default(10)) }}
+
+- name: Selecionar lote para simulação
+  ansible.builtin.import_tasks: select_batch.yml
+  when: >-
+    (target_namespaces | default([]) | length > 0)
+    or (target_batch | default('') | string | trim | length > 0)
+    or (
+      (batch_number | default(0) | int > 0)
+      and (batch_size | default(0) | int > 0)
+    )
+
+- name: Resumo check-batch — namespaces do lote
+  ansible.builtin.debug:
+    msg: >-
+      [check-batch] {{ item.namespace }} — {{ item.pv_count }} PV(s) —
+      servers: {{ item.servers | join(', ') }}
+  loop: "{{ pv_cleanup_batch_summary }}"
+  when: pv_cleanup_batch_namespaces is defined
+  vars:
+    pv_cleanup_batch_summary: >-
+      {{
+        pv_cleanup_batch_namespaces
+        | map('pv_cleanup_namespace_summary', pv_cleanup_items)
+        | list
+      }}
+
+- name: Verificar última execução de lote registrada
+  ansible.builtin.stat:
+    path: "{{ pv_cleanup_workdir }}/{{ batch_log_dir | regex_replace('^/', '') }}/last-run.txt"
+  register: pv_cleanup_last_batch_run
+
+- name: Check-batch — última execução registrada
+  ansible.builtin.debug:
+    msg: >-
+      [check-batch] Último lote em {{ batch_log_dir }}/last-run.txt — consulte antes da próxima página.
+  when: pv_cleanup_last_batch_run.stat.exists | default(false)
+
+- name: Check-batch — nenhuma alteração
+  ansible.builtin.debug:
+    msg: >-
+      [check-batch] Nenhuma alteração aplicada.
+      Executar: ansible-playbook playbook.yml --tags batch
+      -e batch_number=1 -e batch_size={{ batch_size | default(10) }}
+      -e confirm_batch=true -e confirm_delete=true
