@@ -1,0 +1,81 @@
+---
+- name: Validar namespace
+  ansible.builtin.import_tasks: validate_namespace.yml
+
+- name: Resolver workloads que montam os PVCs (targeted)
+  ansible.builtin.import_tasks: resolve_workloads.yml
+  when: scale_mode | default('targeted') == 'targeted'
+
+- name: Coletar Deploy/STS do namespace (modo namespace)
+  when: scale_mode | default('targeted') == 'namespace'
+  block:
+    - name: Listar Deployments
+      kubernetes.core.k8s_info:
+        kind: Deployment
+        namespace: "{{ target_namespace }}"
+      register: pv_cleanup_deployments
+
+    - name: Listar StatefulSets
+      kubernetes.core.k8s_info:
+        kind: StatefulSet
+        namespace: "{{ target_namespace }}"
+      register: pv_cleanup_statefulsets
+
+- name: Definir workloads para scale (targeted)
+  ansible.builtin.set_fact:
+    pv_cleanup_scale_workloads: "{{ pv_cleanup_target_workloads | default([]) }}"
+  when: scale_mode | default('targeted') == 'targeted'
+
+- name: Definir workloads para scale (namespace)
+  ansible.builtin.set_fact:
+    pv_cleanup_scale_workloads: >-
+      {{
+        (
+          pv_cleanup_deployments.resources | default([])
+          | map('pv_cleanup_workload_entry')
+          | list
+        )
+        + (
+          pv_cleanup_statefulsets.resources | default([])
+          | map('pv_cleanup_workload_entry')
+          | list
+        )
+      }}
+  when: scale_mode | default('targeted') == 'namespace'
+
+- name: Salvar réplicas originais antes do scale
+  ansible.builtin.copy:
+    content: "{{ workload_replicas_doc | to_nice_yaml }}"
+    dest: "{{ pv_cleanup_backup_root }}/{{ target_namespace }}/workload_replicas.yml"
+    mode: '0644'
+  vars:
+    workload_replicas_doc:
+      saved_at: "{{ lookup('pipe', 'date -u +%Y-%m-%dT%H:%M:%SZ') }}"
+      namespace: "{{ target_namespace }}"
+      scale_mode: "{{ scale_mode | default('targeted') }}"
+      workloads: "{{ pv_cleanup_scale_workloads | default([]) }}"
+  when: pv_cleanup_scale_workloads | default([]) | length > 0
+
+- name: Escalar workload para 0
+  kubernetes.core.k8s_scale:
+    kind: "{{ item.kind }}"
+    name: "{{ item.name }}"
+    namespace: "{{ target_namespace }}"
+    replicas: 0
+  loop: "{{ pv_cleanup_scale_workloads | default([]) }}"
+  loop_control:
+    label: "{{ item.kind }}/{{ item.name }}"
+  when: (item.replicas | default(0) | int) > 0
+
+- name: Aguardar drenagem após scale down
+  ansible.builtin.pause:
+    seconds: "{{ scale_down_pause_seconds | default(30) }}"
+  when:
+    - scale_down_pause_seconds | default(30) | int > 0
+    - pv_cleanup_scale_workloads | default([]) | length > 0
+
+- name: Resumo scale
+  ansible.builtin.debug:
+    msg: >-
+      Namespace {{ target_namespace }} ({{ scale_mode | default('targeted') }}):
+      {{ pv_cleanup_scale_workloads | default([]) | length }} workload(s) → replicas 0.

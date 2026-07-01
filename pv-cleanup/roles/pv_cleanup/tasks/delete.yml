@@ -1,0 +1,30 @@
+---
+- name: Validar namespace
+  ansible.builtin.import_tasks: validate_namespace.yml
+
+- name: Validar confirmação de delete
+  ansible.builtin.import_tasks: validate_delete.yml
+
+- name: Validar backup recente
+  ansible.builtin.import_tasks: validate_backup.yml
+  when: require_recent_backup | default(true) | bool
+
+- name: Liberar PVCs montados em Pods
+  ansible.builtin.import_tasks: release_pvc_mounts.yml
+
+- name: Remover PVC e PV
+  ansible.builtin.include_tasks: delete_item.yml
+  loop: "{{ pv_cleanup_ns_items }}"
+  loop_control:
+    loop_var: pv_item
+    label: "{{ pv_item.namespace }}/{{ pv_item.pvc }} → {{ pv_item.name }}"
+
+- name: Resumo delete
+  ansible.builtin.debug:
+    msg: >-
+      Namespace {{ target_namespace }}:
+      {{ (pv_cleanup_ns_items | rejectattr('pvc', 'in', pv_cleanup_skip_delete_pvcs | default([])) | list | length) }}
+      par(es) PVC/PV removidos
+      {% if pv_cleanup_skip_delete_pvcs | default([]) | length > 0 %}
+      — {{ pv_cleanup_skip_delete_pvcs | length }} PVC(s) ignorados (pvc_in_use_action=skip).
+      {% endif %}

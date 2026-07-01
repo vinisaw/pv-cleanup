@@ -1,0 +1,45 @@
+---
+- name: Listar Pods no namespace
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: Pod
+    namespace: "{{ target_namespace }}"
+  register: pv_cleanup_ns_pods
+
+- name: Listar Deployments no namespace
+  kubernetes.core.k8s_info:
+    kind: Deployment
+    namespace: "{{ target_namespace }}"
+  register: pv_cleanup_deployments
+
+- name: Listar StatefulSets no namespace
+  kubernetes.core.k8s_info:
+    kind: StatefulSet
+    namespace: "{{ target_namespace }}"
+  register: pv_cleanup_statefulsets
+
+- name: Listar ReplicaSets no namespace
+  kubernetes.core.k8s_info:
+    kind: ReplicaSet
+    namespace: "{{ target_namespace }}"
+  register: pv_cleanup_replicasets
+
+- name: Identificar workloads que montam os PVCs da onda
+  ansible.builtin.shell: python3 "{{ pv_cleanup_scripts_dir }}/find_pvc_workloads.py"
+  args:
+    stdin: >-
+      {{
+        {
+          'pvc_names': pv_cleanup_ns_items | map(attribute='pvc') | list,
+          'pods': pv_cleanup_ns_pods.resources | default([]),
+          'deployments': pv_cleanup_deployments.resources | default([]),
+          'statefulsets': pv_cleanup_statefulsets.resources | default([]),
+          'replicasets': pv_cleanup_replicasets.resources | default([])
+        } | to_json
+      }}
+  register: pv_cleanup_workloads_cmd
+  changed_when: false
+
+- name: Registrar workloads alvo
+  ansible.builtin.set_fact:
+    pv_cleanup_target_workloads: "{{ (pv_cleanup_workloads_cmd.stdout | from_json).workloads | default([]) }}"

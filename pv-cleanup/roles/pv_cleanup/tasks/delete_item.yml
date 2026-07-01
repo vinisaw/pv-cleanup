@@ -1,0 +1,62 @@
+---
+- name: "Delete: consultar PV {{ pv_item.name }}"
+  kubernetes.core.k8s_info:
+    kind: PersistentVolume
+    name: "{{ pv_item.name }}"
+  register: pv_delete_info
+
+- name: "Delete: PV {{ pv_item.name }} ausente — pular"
+  ansible.builtin.debug:
+    msg: "PV {{ pv_item.name }} já não existe — ignorado."
+  when: pv_delete_info.resources | length == 0
+
+- name: "Delete: reclaimPolicy=Retain — {{ pv_item.name }}"
+  kubernetes.core.k8s_json_patch:
+    kind: PersistentVolume
+    name: "{{ pv_item.name }}"
+    patch:
+      - op: replace
+        path: /spec/persistentVolumeReclaimPolicy
+        value: Retain
+  when:
+    - set_retain_policy | default(true) | bool
+    - pv_delete_info.resources | length > 0
+
+- name: "Delete: consultar PVC {{ pv_item.pvc }}"
+  kubernetes.core.k8s_info:
+    kind: PersistentVolumeClaim
+    namespace: "{{ pv_item.namespace }}"
+    name: "{{ pv_item.pvc }}"
+  register: pvc_delete_info
+
+- name: "Delete: PVC {{ pv_item.pvc }} ignorado (Pod em uso)"
+  ansible.builtin.debug:
+    msg: >-
+      [skip] PVC {{ pv_item.pvc }} não removido — estava montado em Pod e pvc_in_use_action=skip.
+  when:
+    - pv_item.pvc in (pv_cleanup_skip_delete_pvcs | default([]))
+    - pvc_delete_info.resources | length > 0
+
+- name: "Delete: remover PVC {{ pv_item.pvc }}"
+  kubernetes.core.k8s:
+    state: absent
+    kind: PersistentVolumeClaim
+    namespace: "{{ pv_item.namespace }}"
+    name: "{{ pv_item.pvc }}"
+  when:
+    - pvc_delete_info.resources | length > 0
+    - pv_item.pvc not in (pv_cleanup_skip_delete_pvcs | default([]))
+
+- name: "Delete: PVC {{ pv_item.pvc }} ausente"
+  ansible.builtin.debug:
+    msg: "PVC {{ pv_item.pvc }} já não existe em {{ pv_item.namespace }}."
+  when: pvc_delete_info.resources | length == 0
+
+- name: "Delete: remover PV {{ pv_item.name }}"
+  kubernetes.core.k8s:
+    state: absent
+    kind: PersistentVolume
+    name: "{{ pv_item.name }}"
+  when:
+    - pv_delete_info.resources | length > 0
+    - pv_item.pvc not in (pv_cleanup_skip_delete_pvcs | default([]))

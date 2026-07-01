@@ -1,0 +1,46 @@
+---
+# Coleta PVs NFS com path contendo pv_path_filter (ex.: exports-dev)
+# Equivalente a: oc get pv ... | grep exports-dev
+
+- name: Coletar PVs do cluster
+  kubernetes.core.k8s_info:
+    kind: PersistentVolume
+  register: pv_cleanup_all_pvs
+
+- name: Reset lista de PVs
+  ansible.builtin.set_fact:
+    pv_cleanup_items: []
+
+- name: Filtrar PVs exports-dev (NFS + claimRef)
+  ansible.builtin.set_fact:
+    pv_cleanup_items: "{{ pv_cleanup_items + [ entry ] }}"
+  vars:
+    spec: "{{ item.spec | default({}) }}"
+    nfs: "{{ spec.nfs | default({}) }}"
+    claim: "{{ spec.claimRef | default({}) }}"
+    ns: "{{ claim.namespace | default('') }}"
+    pv_path: "{{ nfs.path | default('') }}"
+    entry:
+      name: "{{ item.metadata.name }}"
+      namespace: "{{ ns }}"
+      pvc: "{{ claim.name | default('') }}"
+      path: "{{ pv_path }}"
+      server: "{{ nfs.server | default('') }}"
+      status: "{{ item.status.phase | default('') }}"
+  loop: "{{ pv_cleanup_all_pvs.resources | default([]) }}"
+  when:
+    - ns | length > 0
+    - claim.name | default('') | length > 0
+    - pv_path | length > 0
+    - >-
+      (pv_path_filter | default('') | length == 0)
+      or (pv_path_filter in pv_path)
+    - >-
+      (server_filter | default([]) | length == 0)
+      or (nfs.server | default('') in server_filter)
+    - >-
+      (target_namespace | default('') | length == 0)
+      or (ns == target_namespace)
+    - >-
+      (target_pvs | default([]) | length == 0)
+      or (item.metadata.name in target_pvs)

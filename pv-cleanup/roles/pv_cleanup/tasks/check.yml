@@ -1,0 +1,98 @@
+---
+- name: Validar namespace para check
+  ansible.builtin.import_tasks: validate_namespace.yml
+  when: target_namespace | default('') | length > 0
+
+- name: Resolver workloads (modo targeted)
+  ansible.builtin.import_tasks: resolve_workloads.yml
+  when:
+    - target_namespace | default('') | length > 0
+    - scale_mode | default('targeted') == 'targeted'
+
+- name: Listar Deploy/STS para preview (modo namespace)
+  when:
+    - target_namespace | default('') | length > 0
+    - scale_mode | default('targeted') == 'namespace'
+  block:
+    - name: Listar Deployments
+      kubernetes.core.k8s_info:
+        kind: Deployment
+        namespace: "{{ target_namespace }}"
+      register: pv_cleanup_deployments
+
+    - name: Listar StatefulSets
+      kubernetes.core.k8s_info:
+        kind: StatefulSet
+        namespace: "{{ target_namespace }}"
+      register: pv_cleanup_statefulsets
+
+- name: Check — PVs/PVCs que seriam removidos
+  ansible.builtin.debug:
+    msg: >-
+      [check] DELETE — {{ item.pvc }} → PV {{ item.name }} ({{ item.path }})
+  loop: "{{ pv_cleanup_ns_items | default(pv_cleanup_items) }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Check — workloads que seriam escalados (targeted)
+  ansible.builtin.debug:
+    msg: >-
+      [check] SCALE → 0: {{ item.kind }}/{{ item.name }} (réplicas atuais: {{ item.replicas }})
+  loop: "{{ pv_cleanup_target_workloads | default([]) }}"
+  when:
+    - scale_mode | default('targeted') == 'targeted'
+    - pv_cleanup_target_workloads | default([]) | length > 0
+
+- name: Check — nenhum workload targeted encontrado
+  ansible.builtin.debug:
+    msg: >-
+      [check] Nenhum Deployment/StatefulSet montando os PVCs do lote.
+      Pods avulsos/Jobs serão tratados em pvc_in_use_action=delete_pods antes do delete.
+  when:
+    - scale_mode | default('targeted') == 'targeted'
+    - pv_cleanup_target_workloads | default([]) | length == 0
+
+- name: Check — Pods montando PVCs alvo
+  ansible.builtin.import_tasks: check_pvc_mounts.yml
+  when: target_namespace | default('') | length > 0
+
+- name: Check — scale namespace inteiro
+  ansible.builtin.debug:
+    msg: >-
+      [check] SCALE mode=namespace — todos Deploy/STS em {{ target_namespace }} → 0
+      ({{ pv_cleanup_deployments.resources | default([]) | length }} Deploy,
+      {{ pv_cleanup_statefulsets.resources | default([]) | length }} STS).
+  when:
+    - scale_mode | default('targeted') == 'namespace'
+    - pv_cleanup_deployments is defined
+
+- name: Check — status do backup
+  ansible.builtin.stat:
+    path: "{{ pv_cleanup_backup_root }}/{{ target_namespace }}/.backup_manifest.yml"
+  register: pv_cleanup_check_backup
+  when: target_namespace | default('') | length > 0
+
+- name: Check — backup OK
+  ansible.builtin.debug:
+    msg: >-
+      [check] Backup encontrado: {{ pv_cleanup_backup_root }}/{{ target_namespace }}/
+      ({{ pv_cleanup_check_backup.stat.mtime | default('?') }}).
+  when:
+    - target_namespace | default('') | length > 0
+    - pv_cleanup_check_backup.stat.exists | default(false)
+
+- name: Check — backup ausente
+  ansible.builtin.debug:
+    msg: >-
+      [check] AVISO: backup não encontrado para {{ target_namespace }}.
+      Rode --tags backup antes de --tags namespace.
+  when:
+    - target_namespace | default('') | length > 0
+    - not (pv_cleanup_check_backup.stat.exists | default(false))
+
+- name: Check — próximos passos
+  ansible.builtin.debug:
+    msg: >-
+      Modo check — nenhuma alteração aplicada.
+      1) ansible-playbook playbook.yml --tags backup -e target_namespace={{ target_namespace | default('NS') }}
+      2) ansible-playbook playbook.yml --tags namespace -e target_namespace={{ target_namespace | default('NS') }} -e confirm_delete=true

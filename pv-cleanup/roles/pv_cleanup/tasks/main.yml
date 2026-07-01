@@ -1,0 +1,36 @@
+---
+- name: Preflight
+  ansible.builtin.import_tasks: preflight.yml
+  tags: [always]
+
+- name: Descobrir PVs exports-dev no cluster
+  ansible.builtin.import_tasks: discover.yml
+  tags: [discover, discover-all, never]
+
+- name: Coletar PVs exports-dev
+  ansible.builtin.import_tasks: load_data.yml
+  tags: [backup, scale, delete, namespace, check, batch, check-batch]
+
+- name: Simular operação (dry-run)
+  ansible.builtin.import_tasks: check.yml
+  tags: [check]
+
+- name: Simular lote (inventário YAML)
+  ansible.builtin.import_tasks: check_batch.yml
+  tags: [check-batch]
+
+- name: Backup PVs e PVCs
+  ansible.builtin.import_tasks: backup.yml
+  tags: [backup]
+
+- name: Scale down workloads
+  ansible.builtin.import_tasks: scale.yml
+  tags: [scale, namespace]
+
+- name: Apagar PVCs e PVs
+  ansible.builtin.import_tasks: delete.yml
+  tags: [delete, namespace]
+
+- name: Lote — backup + scale + delete (inventário YAML)
+  ansible.builtin.import_tasks: batch.yml
+  tags: [batch]

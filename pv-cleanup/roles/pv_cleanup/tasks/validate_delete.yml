@@ -1,0 +1,10 @@
+---
+- name: Exigir confirmação explícita para delete
+  ansible.builtin.assert:
+    that:
+      - confirm_delete | default(false) | bool
+    fail_msg: >-
+      Delete bloqueado. Confirme com: -e confirm_delete=true
+      {% if target_namespace | default('') | length > 0 %}
+      -e target_namespace={{ target_namespace }}
+      {% endif %}

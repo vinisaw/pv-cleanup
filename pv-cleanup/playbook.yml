@@ -1,0 +1,10 @@
+---
+- name: PV Cleanup — backup e remoção por namespace (OpenShift)
+  hosts: localhost
+  gather_facts: false
+  vars_files:
+    - pv-cleanup.yml
+  vars:
+    pv_cleanup_workdir: "{{ playbook_dir }}"
+  roles:
+    - role: pv_cleanup

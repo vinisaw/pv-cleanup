@@ -1,0 +1,79 @@
+---
+- name: Registrar execução do lote
+  when: batch_log_enabled | default(true) | bool
+  block:
+    - name: Definir metadados do registro
+      ansible.builtin.set_fact:
+        pv_cleanup_batch_run_at: "{{ lookup('pipe', 'date -u +%Y-%m-%dT%H:%M:%SZ') }}"
+        pv_cleanup_batch_run_slug: "{{ lookup('pipe', 'date -u +%Y%m%d-%H%M%S') }}"
+        pv_cleanup_batch_log_root: "{{ pv_cleanup_workdir }}/{{ batch_log_dir | regex_replace('^/', '') }}"
+
+    - name: Calcular paginação do lote
+      ansible.builtin.set_fact:
+        pv_cleanup_batch_total_in_scope: "{{ pv_cleanup_batch_all_namespaces | default([]) | length }}"
+        pv_cleanup_batch_executed_count: "{{ pv_cleanup_batch_namespaces | length }}"
+        pv_cleanup_batch_next_number: "{{ (batch_number | default(0) | int) + 1 }}"
+        pv_cleanup_batch_has_next_page: >-
+          {{
+            (batch_number | default(0) | int > 0)
+            and (batch_size | default(0) | int > 0)
+            and (
+              (batch_number | default(0) | int * batch_size | default(0) | int)
+              < (pv_cleanup_batch_all_namespaces | default([]) | length)
+            )
+          }}
+        pv_cleanup_batch_total_pages: >-
+          {{
+            (
+              (
+                (pv_cleanup_batch_all_namespaces | default([]) | length)
+                + (batch_size | default(1) | int) - 1
+              )
+              / (batch_size | default(1) | int)
+            ) | int
+            if (batch_size | default(0) | int > 0)
+            else 1
+          }}
+
+    - name: Ensure batch log directory exists
+      ansible.builtin.file:
+        path: "{{ pv_cleanup_batch_log_root }}"
+        state: directory
+        mode: '0755'
+
+    - name: Gravar registro detalhado da execução
+      ansible.builtin.copy:
+        dest: "{{ pv_cleanup_batch_log_root }}/run-{{ pv_cleanup_batch_run_slug }}.txt"
+        mode: '0644'
+        content: "{{ lookup('template', 'batch_run_record.txt.j2') }}"
+
+    - name: Atualizar last-run.txt
+      ansible.builtin.copy:
+        dest: "{{ pv_cleanup_batch_log_root }}/last-run.txt"
+        mode: '0644'
+        content: "{{ lookup('template', 'batch_run_record.txt.j2') }}"
+
+    - name: Append histórico compacto
+      ansible.builtin.lineinfile:
+        path: "{{ pv_cleanup_batch_log_root }}/history.log"
+        line: >-
+          {{ pv_cleanup_batch_run_at }}
+          | executados={{ pv_cleanup_batch_executed_count }}
+          | ns={{ pv_cleanup_batch_namespaces | join(',') }}
+          | batch_number={{ batch_number | default('-') }}
+          | batch_size={{ batch_size | default('-') }}
+          | target_batch={{ target_batch | default('') | string | trim | default('-', true) }}
+          | file={{ pv_cleanup_batch_log_root }}/run-{{ pv_cleanup_batch_run_slug }}.txt
+        create: true
+        mode: '0644'
+
+    - name: Registro de lote gravado
+      ansible.builtin.debug:
+        msg: >-
+          Controle de lote salvo em {{ pv_cleanup_batch_log_root }}/last-run.txt
+          ({{ pv_cleanup_batch_executed_count }} namespace(s) executados).
+          {% if pv_cleanup_batch_has_next_page | default(false) %}
+          Próxima página sugerida: batch_number={{ pv_cleanup_batch_next_number }}.
+          {% else %}
+          Não há próxima página para batch_number/batch_size informados.
+          {% endif %}

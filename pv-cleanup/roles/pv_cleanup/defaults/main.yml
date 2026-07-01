@@ -1,0 +1,42 @@
+---
+pv_cleanup_workdir: "{{ playbook_dir | default('.', true) }}"
+
+# file = planilha YAML (padrão) | cluster = coleta ao vivo | spreadsheet = alias de file
+inventory_source: file
+inventory_data_file: data/pvs-dev.yaml
+spreadsheet_file: "{{ inventory_data_file }}"
+
+inventory_file: data/cluster-inventory.yaml
+inventory_file_all: data/cluster-inventory-all.yaml
+
+backup_dir: backups
+load_summary_max_items: 10
+
+target_namespace: ""
+target_pvs: []
+
+scale_down_pause_seconds: 30
+set_retain_policy: true
+
+# PVC montado em Pod no delete: delete_pods (padrão) | skip | fail
+pvc_in_use_action: delete_pods
+release_pvc_pause_seconds: 15
+
+scale_mode: targeted
+
+confirm_delete: false
+confirm_batch: false
+batch_pause_seconds: 0
+
+target_batch: ""
+target_namespaces: []
+batch_number: 0
+batch_size: 10
+batch_log_dir: data/batch-runs
+batch_log_enabled: true
+
+require_recent_backup: true
+backup_max_age_hours: 24
+
+pv_path_filter: exports-dev
+server_filter: []

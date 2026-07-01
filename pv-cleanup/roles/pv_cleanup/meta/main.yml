@@ -1,0 +1,9 @@
+---
+galaxy_info:
+  role_name: pv_cleanup
+  author: automation-ansible
+  description: Backup e remoção de PV/PVC no OpenShift por namespace (planilha)
+  license: MIT
+  min_ansible_version: "2.14"
+
+dependencies: []

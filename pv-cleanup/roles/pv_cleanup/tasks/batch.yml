@@ -1,0 +1,37 @@
+---
+- name: Exigir inventário YAML para lote
+  ansible.builtin.assert:
+    that:
+      - pv_cleanup_inventory_mode == 'file'
+    fail_msg: >-
+      Tag batch usa inventário YAML (planilha).
+      Configure inventory_source: file em pv-cleanup.yml e rode ./update-spreadsheet.sh.
+
+- name: Selecionar namespaces do lote
+  ansible.builtin.import_tasks: select_batch.yml
+
+- name: Exigir confirmação para lote
+  ansible.builtin.assert:
+    that:
+      - confirm_batch | default(false) | bool
+      - confirm_delete | default(false) | bool
+    fail_msg: >-
+      Lote bloqueado. Confirme com:
+      -e confirm_batch=true -e confirm_delete=true
+
+- name: Processar namespace do lote
+  ansible.builtin.include_tasks: batch_namespace.yml
+  loop: "{{ pv_cleanup_batch_namespaces }}"
+  loop_control:
+    loop_var: batch_namespace
+    label: "{{ batch_namespace }}"
+
+- name: Registrar controle de execução do lote
+  ansible.builtin.import_tasks: batch_record.yml
+
+- name: Lote concluído
+  ansible.builtin.debug:
+    msg: >-
+      Lote finalizado: {{ pv_cleanup_batch_namespaces | length }} namespace(s) processados.
+      Backups em {{ pv_cleanup_backup_root }}/.
+      Controle: {{ batch_log_dir }}/last-run.txt

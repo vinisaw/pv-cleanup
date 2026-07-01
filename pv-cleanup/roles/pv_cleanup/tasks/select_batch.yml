@@ -1,0 +1,84 @@
+---
+- name: Exigir critério de seleção do lote
+  ansible.builtin.assert:
+    that:
+      - (target_namespaces | default([]) | length > 0)
+        or (target_batch | default('') | string | trim | length > 0)
+        or (
+          (batch_number | default(0) | int > 0)
+          and (batch_size | default(0) | int > 0)
+        )
+    fail_msg: >-
+      Informe o lote a executar (não roda todos os namespaces de uma vez):
+        -e target_namespaces=agenda-dev,gpol-dev
+        -e target_batch=1
+        -e batch_number=1 -e batch_size=10
+      Rode --tags check-batch para ver páginas e lotes disponíveis.
+
+- name: Validar coluna LOTE (inventário YAML)
+  ansible.builtin.assert:
+    that:
+      - pv_cleanup_inventory_mode == 'file'
+    fail_msg: >-
+      target_batch exige inventário YAML com coluna LOTE.
+      Configure inventory_source: file em pv-cleanup.yml.
+  when: target_batch | default('') | string | trim | length > 0
+
+- name: Namespaces no escopo (antes do recorte do lote)
+  ansible.builtin.set_fact:
+    pv_cleanup_batch_all_namespaces: >-
+      {{
+        pv_cleanup_items
+        | map(attribute='namespace')
+        | unique
+        | sort
+        | list
+      }}
+
+- name: Selecionar namespaces do lote
+  ansible.builtin.set_fact:
+    pv_cleanup_batch_namespaces: >-
+      {{
+        pv_cleanup_items
+        | pv_cleanup_select_batch_namespaces(
+            target_namespaces,
+            target_batch,
+            batch_number,
+            batch_size
+          )
+      }}
+
+- name: Validar seleção do lote
+  ansible.builtin.assert:
+    that:
+      - pv_cleanup_batch_namespaces | length > 0
+    fail_msg: >-
+      Nenhum namespace selecionado para o lote.
+      Informe uma opção:
+        -e target_namespaces=agenda-dev,gpol-dev
+        -e target_batch=1          (coluna LOTE na planilha)
+        -e batch_number=1 -e batch_size=10   (página N com N namespaces)
+      Rode --tags check-batch para ver lotes/páginas disponíveis.
+
+- name: Filtrar PVs do lote
+  ansible.builtin.set_fact:
+    pv_cleanup_items: >-
+      {{
+        pv_cleanup_items
+        | selectattr('namespace', 'in', pv_cleanup_batch_namespaces)
+        | list
+      }}
+
+- name: Resumo do lote selecionado
+  ansible.builtin.debug:
+    msg: >-
+      Lote: {{ pv_cleanup_batch_namespaces | length }} namespace(s),
+      {{ pv_cleanup_items | length }} PV(s).
+      {% if target_batch | default('') | string | trim | length > 0 %}
+      target_batch={{ target_batch }}.
+      {% elif batch_number | default(0) | int > 0 and batch_size | default(0) | int > 0 %}
+      batch_number={{ batch_number }}, batch_size={{ batch_size }}.
+      {% elif target_namespaces | default([]) | length > 0 %}
+      target_namespaces informado.
+      {% endif %}
+      Namespaces: {{ pv_cleanup_batch_namespaces | join(', ') }}

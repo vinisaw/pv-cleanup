@@ -1,0 +1,84 @@
+---
+- name: Ensure data directory exists
+  ansible.builtin.file:
+    path: "{{ pv_cleanup_workdir }}/data"
+    state: directory
+    mode: '0755'
+
+- name: Configurar modo discover
+  ansible.builtin.set_fact:
+    pv_cleanup_discover_all_mode: "{{ 'discover-all' in ansible_run_tags }}"
+    pv_cleanup_inventory_file: >-
+      {{
+        pv_cleanup_workdir ~ '/' ~ (
+          inventory_file_all | default('data/cluster-inventory-all.yaml')
+          if ('discover-all' in ansible_run_tags)
+          else inventory_file
+        ) | regex_replace('^/', '')
+      }}
+    pv_path_filter: "{{ '' if ('discover-all' in ansible_run_tags) else pv_path_filter | default('exports-dev') }}"
+
+- name: Coletar PVs do cluster
+  ansible.builtin.import_tasks: collect_exports_pvs.yml
+
+- name: Montar resumo por namespace
+  ansible.builtin.set_fact:
+    pv_cleanup_namespace_summary: >-
+      {{
+        pv_cleanup_items
+        | map(attribute='namespace')
+        | unique
+        | sort
+        | list
+        | map('pv_cleanup_namespace_summary', pv_cleanup_items)
+        | list
+      }}
+  when: not pv_cleanup_discover_all_mode | bool
+
+- name: Gravar inventário (discover filtrado)
+  ansible.builtin.copy:
+    content: "{{ cluster_inventory | to_nice_yaml }}"
+    dest: "{{ pv_cleanup_inventory_file }}"
+    mode: '0644'
+  when: not pv_cleanup_discover_all_mode | bool
+  vars:
+    cluster_inventory:
+      discovered_at: "{{ lookup('pipe', 'date -u +%Y-%m-%dT%H:%M:%SZ') }}"
+      source: cluster
+      pv_path_filter: "{{ pv_path_filter | default('exports-dev') }}"
+      server_filter: "{{ server_filter | default([]) }}"
+      namespace_count: "{{ pv_cleanup_items | map(attribute='namespace') | unique | list | length }}"
+      pv_count: "{{ pv_cleanup_items | length }}"
+      namespaces: "{{ pv_cleanup_namespace_summary | sort(attribute='namespace') }}"
+      pvs: "{{ pv_cleanup_items | sort(attribute='namespace') }}"
+
+- name: Gravar inventário (discover-all)
+  ansible.builtin.copy:
+    content: "{{ cluster_inventory | to_nice_yaml }}"
+    dest: "{{ pv_cleanup_inventory_file }}"
+    mode: '0644'
+  when: pv_cleanup_discover_all_mode | bool
+  vars:
+    cluster_inventory:
+      discovered_at: "{{ lookup('pipe', 'date -u +%Y-%m-%dT%H:%M:%SZ') }}"
+      source: cluster-all
+      pv_count: "{{ pv_cleanup_items | length }}"
+      pvs: "{{ pv_cleanup_items | sort(attribute='namespace') }}"
+
+- name: Listar namespaces (discover filtrado)
+  ansible.builtin.debug:
+    msg: >-
+      {{ item.namespace }} — {{ item.pv_count }} PV(s) — servers: {{ item.servers | join(', ') }}
+  loop: "{{ pv_cleanup_namespace_summary | default([]) | sort(attribute='namespace') }}"
+  when: not pv_cleanup_discover_all_mode | bool
+
+- name: Inventário gravado
+  ansible.builtin.debug:
+    msg: >-
+      {{ pv_cleanup_items | length }} PV(s) gravados em {{ pv_cleanup_inventory_file }}.
+      {% if pv_cleanup_discover_all_mode %}
+      (discover-all — sem filtro de path)
+      {% else %}
+      Filtro path: *{{ pv_path_filter }}*.
+      Exemplo: ansible-playbook playbook.yml --tags backup -e target_namespace=agenda-dev
+      {% endif %}

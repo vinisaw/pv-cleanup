@@ -1,0 +1,37 @@
+---
+# Fluxo principal (planilha + lote):
+#
+#   1. ./update-spreadsheet.sh
+#   2. ansible-playbook playbook.yml --tags check-batch -e batch_number=1 -e batch_size=10
+#   3. ansible-playbook playbook.yml --tags batch \
+#        -e batch_number=1 -e batch_size=10 \
+#        -e confirm_batch=true -e confirm_delete=true
+#
+# Um namespace (cluster ao vivo):
+#   ansible-playbook playbook.yml --tags namespace -e inventory_source=cluster \
+#     -e target_namespace=agenda-dev -e confirm_delete=true
+
+inventory_source: file
+inventory_data_file: data/pvs-dev.yaml
+pv_path_filter: exports-dev
+#pv_path_filter: exports-hom
+#pv_path_filter: exports-dev
+
+batch_size: 10
+
+# target_namespace: agenda-dev
+# target_namespaces: agenda-dev,gpol-dev
+# target_batch: "1"
+# batch_number: 1
+# pv_path_filter: exports-dev
+# server_filter: stgdf610.pf.gov.br
+# confirm_delete: false
+# confirm_batch: false
+# batch_pause_seconds: 0
+# require_recent_backup: true
+
+scale_down_pause_seconds: 30
+set_retain_policy: true
+
+# pvc_in_use_action: delete_pods   # delete_pods | skip | fail
+# release_pvc_pause_seconds: 15
